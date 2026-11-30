@@ -10,6 +10,7 @@ from datetime import date, datetime, time, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
@@ -546,6 +547,16 @@ def delete_crop(
     # Une culture supprimée emporte ses alertes, ouvertes ou fermées, comme
     # son historique (sinon la base les garderait, sans culture, ouvertes)
     deleted_alerts = db.query(Alert).filter(Alert.crop_id == crop.id).delete(synchronize_session=False)
+    # Les équipements d'irrigation qui arrosaient cette culture l'oublient :
+    # sinon son numéro restait dans leur liste, et toute modification de
+    # l'équipement était refusée (« Cultures introuvables sur cette parcelle »)
+    db.execute(
+        text("""
+            UPDATE irrigation_equipment SET crop_ids = array_remove(crop_ids, :crop_id)
+            WHERE parcel_id = :parcel_id AND :crop_id = ANY(crop_ids)
+        """),
+        {"crop_id": crop.id, "parcel_id": parcel_id},
+    )
     db.delete(crop)
     db.commit()
     if deleted_alerts:
